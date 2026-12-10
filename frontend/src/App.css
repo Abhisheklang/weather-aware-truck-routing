@@ -495,3 +495,49 @@ button, input, select { font: inherit; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---------- Dropdowns: location suggestions and custom select ---------- */
+/* A printed index card under the field: sheet paper, ink rule, flat.
+   Rows highlight in the same tan wash the tables use. */
+.loc-field { position: relative; }
+.dd-list {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 700;
+  margin: 0; padding: 6px; list-style: none;
+  background: var(--sheet);
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  max-height: 264px; overflow-y: auto;
+  animation: rise 0.18s ease both;
+}
+.dd-option {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 8px 10px; border-radius: 10px; cursor: pointer;
+  text-transform: none; letter-spacing: normal;
+}
+.dd-option.active { background: var(--paper-2); }
+.dd-place { font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.3; }
+.dd-detail { font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.3; }
+.dd-note {
+  padding: 9px 10px; font-size: 13px; font-weight: 500;
+  color: var(--muted); line-height: 1.45;
+  text-transform: none; letter-spacing: normal;
+}
+
+.dd-btn {
+  width: 100%; height: 41px; padding: 10px 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: #FFFFFF; color: var(--ink);
+  border: 1px solid var(--ink-soft); border-radius: var(--radius-control);
+  font-size: 14px; font-weight: 500; cursor: pointer;
+  text-transform: none; letter-spacing: normal; text-align: left;
+  transition: border-color 0.15s ease;
+}
+.dd-btn:hover { border-color: var(--ink); }
+.dd-btn:focus-visible {
+  border-color: var(--blue);
+  outline: 2px solid rgba(36, 86, 166, 0.25);
+  outline-offset: 0;
+}
+.dd-chevron { width: 13px; height: 13px; flex: 0 0 13px; color: var(--rust); transition: transform 0.15s ease; }
+.dd-chevron.open { transform: rotate(180deg); }
+.dd-option-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+.dd-check { color: var(--rust); font-size: 14px; font-weight: 700; line-height: 1; }

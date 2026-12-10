@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import MapView, { LEVEL_COLORS, LEVEL_NAMES, fmtEta } from './MapView'
 import './App.css'
 
@@ -63,6 +63,282 @@ function LogoMark() {
       <circle cx="12" cy="38" r="3.4" fill="#F2F0EB" stroke="#1C1A15" strokeWidth="2.2" />
       <circle cx="37" cy="16" r="3.4" fill="#F2F0EB" stroke="#1C1A15" strokeWidth="2.2" />
     </svg>
+  )
+}
+
+// Location field with place suggestions from OpenStreetMap Nominatim,
+// called directly from the browser (no key). Typing is debounced and
+// stale requests are cancelled, so it stays well inside Nominatim's
+// usage policy. Picking a suggestion fills plain "City, State" text,
+// which is what the backend geocoder already accepts; free typing
+// still works exactly as before.
+function suggestionLabel(item) {
+  const a = item.address || {}
+  const place =
+    a.city || a.town || a.village || a.hamlet || a.suburb || a.county ||
+    item.name || (item.display_name || '').split(',')[0]
+  const state = a.state || ''
+  const label = state && place !== state ? `${place}, ${state}` : place
+  const detail = [a.county && a.county !== place ? a.county : '', state]
+    .filter(Boolean)
+    .join(', ')
+  return { place, label, detail }
+}
+
+function LocationInput({ id, label, value, onChange }) {
+  const [suggestions, setSuggestions] = useState([])
+  const [open, setOpen] = useState(false)
+  const [status, setStatus] = useState('idle') // idle | loading | empty | error
+  const [active, setActive] = useState(-1)
+  const typedRef = useRef(false)
+  const abortRef = useRef(null)
+
+  useEffect(() => {
+    if (!typedRef.current) return
+    const q = value.trim()
+    if (q.length < 3) return
+    const timer = setTimeout(async () => {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+      try {
+        const url =
+          'https://nominatim.openstreetmap.org/search?format=jsonv2' +
+          `&limit=6&countrycodes=us&addressdetails=1&q=${encodeURIComponent(q)}`
+        const resp = await fetch(url, { signal: controller.signal })
+        if (!resp.ok) throw new Error('suggestions failed')
+        const data = await resp.json()
+        const seen = new Set()
+        const items = []
+        for (const item of data) {
+          const s = suggestionLabel(item)
+          if (!s.label || seen.has(s.label)) continue
+          seen.add(s.label)
+          items.push({ ...s, key: item.place_id })
+        }
+        setSuggestions(items)
+        setActive(items.length ? 0 : -1)
+        setStatus(items.length ? 'idle' : 'empty')
+        setOpen(true)
+      } catch (err) {
+        if (err.name === 'AbortError') return
+        setSuggestions([])
+        setActive(-1)
+        setStatus('error')
+        setOpen(true)
+      }
+    }, 450)
+    return () => clearTimeout(timer)
+  }, [value])
+
+  function pick(item) {
+    typedRef.current = false
+    abortRef.current?.abort()
+    onChange(item.label)
+    setSuggestions([])
+    setOpen(false)
+    setStatus('idle')
+    setActive(-1)
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      setOpen(false)
+      return
+    }
+    if (!open || !suggestions.length) return
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((a) => (a + 1) % suggestions.length)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((a) => (a - 1 + suggestions.length) % suggestions.length)
+    } else if (e.key === 'Enter' && active >= 0) {
+      e.preventDefault()
+      pick(suggestions[active])
+    }
+  }
+
+  const showList = open && (status !== 'idle' || suggestions.length > 0)
+
+  return (
+    <label htmlFor={id}>
+      {label}
+      <div className="loc-field">
+        <input
+          id={id}
+          value={value}
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={showList}
+          aria-controls={`${id}-suggestions`}
+          aria-activedescendant={
+            showList && active >= 0 ? `${id}-option-${active}` : undefined
+          }
+          onChange={(e) => {
+            typedRef.current = true
+            if (e.target.value.trim().length < 3) {
+              setSuggestions([])
+              setOpen(false)
+              setStatus('idle')
+              setActive(-1)
+            } else {
+              setStatus('loading')
+              setOpen(true)
+            }
+            onChange(e.target.value)
+          }}
+          onKeyDown={onKeyDown}
+          onBlur={() => setOpen(false)}
+          required
+        />
+        {showList && (
+          <ul className="dd-list" id={`${id}-suggestions`} role="listbox">
+            {status === 'loading' && (
+              <li className="dd-note" aria-live="polite">Looking up places...</li>
+            )}
+            {status === 'empty' && (
+              <li className="dd-note">No matching places. Check the spelling, or add the state.</li>
+            )}
+            {status === 'error' && (
+              <li className="dd-note">Suggestions unavailable. You can still type the place.</li>
+            )}
+            {status === 'idle' &&
+              suggestions.map((item, i) => (
+                <li
+                  key={item.key}
+                  id={`${id}-option-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  className={`dd-option ${i === active ? 'active' : ''}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    pick(item)
+                  }}
+                  onMouseEnter={() => setActive(i)}
+                >
+                  <span className="dd-place">{item.label}</span>
+                  {item.detail && item.detail !== item.label && (
+                    <span className="dd-detail">{item.detail}</span>
+                  )}
+                </li>
+              ))}
+          </ul>
+        )}
+      </div>
+    </label>
+  )
+}
+
+// Custom dropdown replacing the native select, whose macOS popup
+// clashes with the printed-manual design. Shares the dd-* list
+// styling with the location suggestions, so every dropdown in the
+// form looks and behaves the same: cream sheet, ink rule, tan
+// highlight, rust check on the chosen option.
+function CustomSelect({ id, label, value, options, onChange }) {
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(() =>
+    Math.max(0, options.findIndex((o) => o.value === value))
+  )
+  const wrapRef = useRef(null)
+  const current = options.find((o) => o.value === value) || options[0]
+
+  useEffect(() => {
+    if (!open) return
+    function onDocMouseDown(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [open])
+
+  function toggle() {
+    if (!open) {
+      setActive(Math.max(0, options.findIndex((o) => o.value === value)))
+    }
+    setOpen((o) => !o)
+  }
+
+  function pick(option) {
+    onChange(option.value)
+    setOpen(false)
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape') {
+      setOpen(false)
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const dir = e.key === 'ArrowDown' ? 1 : -1
+      if (!open) {
+        setActive(Math.max(0, options.findIndex((o) => o.value === value)))
+        setOpen(true)
+      } else {
+        setActive((a) => (a + dir + options.length) % options.length)
+      }
+    } else if ((e.key === 'Enter' || e.key === ' ') && open) {
+      e.preventDefault()
+      pick(options[active])
+    }
+  }
+
+  return (
+    <label>
+      {label}
+      <div className="loc-field" ref={wrapRef}>
+        <button
+          type="button"
+          id={id}
+          className="dd-btn"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={`${id}-options`}
+          aria-activedescendant={open ? `${id}-option-${active}` : undefined}
+          onClick={toggle}
+          onKeyDown={onKeyDown}
+        >
+          <span>{current.label}</span>
+          <svg
+            className={`dd-chevron ${open ? 'open' : ''}`}
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M2.5 4.5 L6 8 L9.5 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+        {open && (
+          <ul className="dd-list" id={`${id}-options`} role="listbox">
+            {options.map((option, i) => (
+              <li
+                key={option.value}
+                id={`${id}-option-${i}`}
+                role="option"
+                aria-selected={option.value === value}
+                className={`dd-option dd-option-row ${i === active ? 'active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  pick(option)
+                }}
+                onMouseEnter={() => setActive(i)}
+              >
+                <span className="dd-place">{option.label}</span>
+                {option.value === value && (
+                  <span className="dd-check" aria-hidden="true">&#10003;</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </label>
   )
 }
 
@@ -336,14 +612,8 @@ export default function App() {
 
         <form className="trip-form panel" onSubmit={onSubmit}>
           <h2 className="step-head">Step 1: Where and when</h2>
-          <label htmlFor="origin">
-            Starting place
-            <input id="origin" value={origin} onChange={(e) => setOrigin(e.target.value)} required />
-          </label>
-          <label htmlFor="destination">
-            Destination
-            <input id="destination" value={destination} onChange={(e) => setDestination(e.target.value)} required />
-          </label>
+          <LocationInput id="origin" label="Starting place" value={origin} onChange={setOrigin} />
+          <LocationInput id="destination" label="Destination" value={destination} onChange={setDestination} />
           <label htmlFor="departure">
             Leaving at
             <input
@@ -369,14 +639,17 @@ export default function App() {
                 required
               />
             </label>
-            <label htmlFor="spacing">
-              Check every
-              <select id="spacing" value={spacing} onChange={(e) => setSpacing(e.target.value)}>
-                <option value={10}>10 miles</option>
-                <option value={25}>25 miles</option>
-                <option value={50}>50 miles</option>
-              </select>
-            </label>
+            <CustomSelect
+              id="spacing"
+              label="Check every"
+              value={Number(spacing)}
+              onChange={setSpacing}
+              options={[
+                { value: 10, label: '10 miles' },
+                { value: 25, label: '25 miles' },
+                { value: 50, label: '50 miles' },
+              ]}
+            />
           </div>
           <p className="form-note">
             Heavier loads get stricter wind limits, so the same weather can
@@ -479,8 +752,9 @@ export default function App() {
         )}
 
         <footer className="side-footer">
-          Routes from OSRM, weather from Open-Meteo, map tiles from Esri
-          and OpenStreetMap contributors. Risk scores follow the wind,
+          Routes from OSRM, weather from Open-Meteo, place suggestions
+          from OpenStreetMap Nominatim, map tiles from Esri and
+          OpenStreetMap contributors. Risk scores follow the wind,
           rain, snow and load rules in the legend above.
         </footer>
       </aside>
