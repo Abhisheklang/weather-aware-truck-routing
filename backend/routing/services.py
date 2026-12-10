@@ -13,6 +13,7 @@ in memory for the life of the process, keyed by rounded coordinates.
 
 import logging
 import math
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -39,19 +40,36 @@ EARTH_R_M = 6371000.0
 
 _http = requests.Session()
 _http.headers.update({"User-Agent": "spotter-assessment/1.0 (local dev)"})
+_local = threading.local()
+
+
+def _met_session():
+    session = getattr(_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.headers.update({"User-Agent": MET_USER_AGENT})
+        _local.session = session
+    return session
 
 # Simple in-memory caches. Key: (lat, lon) rounded, plus hour handling in
 # the stored series itself.
 _geocode_cache = {}
 _forecast_cache = {}
 
+# After Open-Meteo forecast returns 429, skip it entirely for this long
+# and go straight to MET Norway. On a shared-IP host the quota stays
+# exhausted, so retrying only burns the request budget (this cost a
+# gunicorn worker timeout in production). Per-process, monotonic clock.
+OPENMETEO_BLOCK_SECONDS = 30 * 60
+_openmeteo_blocked_until = 0.0
 
-def _get(url, params, timeout=30):
+
+def _get(url, params, timeout=30, attempts=4, max_delay=20):
     # Upstream free APIs rate-limit under repeated runs (HTTP 429) and
     # occasionally return 5xx. Retry those with backoff instead of
     # failing the whole request; other errors surface immediately.
     last_exc = None
-    for attempt in range(4):
+    for attempt in range(attempts):
         try:
             resp = _http.get(url, params=params, timeout=timeout)
             if resp.status_code == 429 or resp.status_code >= 500:
@@ -67,13 +85,13 @@ def _get(url, params, timeout=30):
             last_exc = exc
             logger.warning("upstream %s attempt %s failed: %s",
                            url, attempt + 1, exc)
-            if attempt < 3:
-                delay = 2 ** attempt
+            if attempt < attempts - 1:
+                delay = min(2 ** attempt, max_delay)
                 resp = getattr(exc, "response", None)
                 if resp is not None:
                     retry_after = resp.headers.get("Retry-After")
                     if retry_after and retry_after.isdigit():
-                        delay = min(int(retry_after), 20)
+                        delay = min(int(retry_after), max_delay)
                 time.sleep(delay)
     raise last_exc
 
@@ -97,7 +115,10 @@ def geocode(name):
 
 
 def _cache_key(point):
-    return (round(point[0], 3), round(point[1], 3))
+    # Two decimals is about a kilometre: nearby checkpoints and grid
+    # points share one weather series, which cuts fallback calls a lot
+    # and changes nothing at weather scale.
+    return (round(point[0], 2), round(point[1], 2))
 
 
 def _fetch_openmeteo(unique_missing, forecast_days):
@@ -110,8 +131,8 @@ def _fetch_openmeteo(unique_missing, forecast_days):
         chunk = unique_missing[start:start + 20]
         if start:
             time.sleep(0.2)
-        lats = ",".join(f"{p[0]:.4f}" for p in chunk)
-        lons = ",".join(f"{p[1]:.4f}" for p in chunk)
+        lats = ",".join(f"{p[0]:.3f}" for p in chunk)
+        lons = ",".join(f"{p[1]:.3f}" for p in chunk)
         data = _get(FORECAST_URL, {
             "latitude": lats,
             "longitude": lons,
@@ -120,7 +141,7 @@ def _fetch_openmeteo(unique_missing, forecast_days):
             "forecast_days": forecast_days,
             "timeformat": "unixtime",
             "timezone": "GMT",
-        })
+        }, timeout=15, attempts=2, max_delay=2)
         if isinstance(data, dict):
             data = [data]
         for point, loc in zip(chunk, data):
@@ -151,21 +172,20 @@ def _met_series(point):
     is what risk.snow_cm_to_in expects.
     """
     last_exc = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
-            resp = requests.get(
+            resp = _met_session().get(
                 MET_FORECAST_URL,
-                params={"lat": f"{point[0]:.4f}",
-                        "lon": f"{point[1]:.4f}"},
-                headers={"User-Agent": MET_USER_AGENT},
-                timeout=30,
+                params={"lat": f"{point[0]:.3f}",
+                        "lon": f"{point[1]:.3f}"},
+                timeout=15,
             )
             resp.raise_for_status()
             break
         except requests.RequestException as exc:
             last_exc = exc
-            if attempt < 2:
-                time.sleep(1 + attempt)
+            if attempt < 1:
+                time.sleep(1)
     else:
         raise last_exc
     series = {}
@@ -202,7 +222,7 @@ def _fetch_met(unique_missing):
     """Fetch series for points from MET Norway into the cache.
 
     One call per point, so points are fetched with a small thread
-    pool. Ten concurrent calls stays well inside MET Norway's
+    pool. Sixteen concurrent calls stays well inside MET Norway's
     published fair-use limits, and points already cached from earlier
     routes or the heatmap grid are not refetched. A point that still
     fails after retries borrows the series of the nearest point that
@@ -215,8 +235,20 @@ def _fetch_met(unique_missing):
             logger.warning("met.no failed for %s: %s", point, exc)
             return point, None
 
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        results = list(pool.map(fetch, unique_missing))
+    # Thin the points before fetching: weather does not change much
+    # inside about 25 miles, and one call per point through a slow
+    # connection is the whole latency budget. Points not fetched
+    # borrow the nearest fetched series below.
+    kept = []
+    for point in unique_missing:
+        if all(_haversine_m(point, k) > 40000 for k in kept):
+            kept.append(point)
+    logger.info("met.no fetching %s of %s points after thinning",
+                len(kept), len(unique_missing))
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        fetched = list(pool.map(fetch, kept))
+    by_point = dict(fetched)
+    results = [(point, by_point.get(point)) for point in unique_missing]
     done = [(point, series) for point, series in results if series]
     if not done:
         raise requests.ConnectionError(
@@ -225,8 +257,8 @@ def _fetch_met(unique_missing):
         if series is None:
             nearest = min(done, key=lambda d: _haversine_m(point, d[0]))
             series = nearest[1]
-            logger.warning("met.no point %s using nearest point %s",
-                           point, nearest[0])
+            logger.debug("met.no point %s using nearest point %s",
+                         point, nearest[0])
         _forecast_cache[_cache_key(point)] = series
 
 
@@ -239,6 +271,7 @@ def _fetch_forecast_series(points, forecast_days):
     shared-IP host is the known case), the points still missing are
     fetched from MET Norway instead.
     """
+    global _openmeteo_blocked_until
     seen = set()
     unique_missing = []
     for p in points:
@@ -247,11 +280,23 @@ def _fetch_forecast_series(points, forecast_days):
             seen.add(key)
             unique_missing.append(p)
     if unique_missing:
+        if time.monotonic() < _openmeteo_blocked_until:
+            logger.info("open-meteo rate-limited recently; using "
+                        "met.no for %s points", len(unique_missing))
+            _fetch_met(unique_missing)
+            logger.info("weather provider: met.no (%s points)",
+                        len(unique_missing))
+            return [_forecast_cache[_cache_key(p)] for p in points]
         try:
             _fetch_openmeteo(unique_missing, forecast_days)
             logger.info("weather provider: open-meteo (%s points)",
                         len(unique_missing))
         except requests.RequestException as exc:
+            status = getattr(getattr(exc, "response", None),
+                             "status_code", None)
+            if status == 429:
+                _openmeteo_blocked_until = (
+                    time.monotonic() + OPENMETEO_BLOCK_SECONDS)
             remaining = [p for p in unique_missing
                          if _cache_key(p) not in _forecast_cache]
             logger.warning(
@@ -435,14 +480,14 @@ def build_route(route, departure, load_lb, spacing_miles, forecast_days):
 def build_heatmap(route, departure, forecast_days):
     """Corridor grid with hourly composite risk for hours 0 to 48.
 
-    Grid: stations along the route about every 25 miles, each with a
+    Grid: stations along the route about every 50 miles, each with a
     point on the route and one offset about 18 miles to each side.
     Risk here is the plain weather classification (worst of wind, rain,
     snow). Load rules are a checkpoint concept, so they are not applied
     to the grid. All 49 hours ship in one payload so the frontend
     slider never refetches.
     """
-    samples = sample_checkpoints(route, 25)
+    samples = sample_checkpoints(route, 50)
     grid_points = []  # (lat, lon)
     for s in samples:
         lat, lon = s["lat"], s["lon"]

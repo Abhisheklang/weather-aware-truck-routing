@@ -60,7 +60,7 @@ spacing of 10, 25 or 50 miles.
    points are fetched from MET Norway instead.
 5. Routes are scored and ranked, and the winner is marked recommended
    with a plain English reason.
-6. A corridor grid for the recommended route (stations about every 25
+6. A corridor grid for the recommended route (stations about every 50
    miles, with points offset to each side) ships hourly risk levels
    for hours 0 to 48 after departure in the same response, so the
    heatmap slider in the UI updates instantly with no refetching.
@@ -181,7 +181,7 @@ order.
 - A checkpoint's ETA assumes the truck covers distance at a steady
   share of the total trip time. Real traffic, stops and delays are
   not modelled.
-- The corridor heatmap grid is coarse by design (about every 25
+- The corridor heatmap grid is coarse by design (about every 50
   miles, three points across). It shows the shape of the weather
   along the trip, not street-level detail.
 - Deploy preparation is included (`render.yaml` and a Procfile for
