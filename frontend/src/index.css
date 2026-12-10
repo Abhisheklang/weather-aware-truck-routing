@@ -1,0 +1,5 @@
+/* App.css carries the real styling. This file only resets the basics. */
+html, body, #root {
+  margin: 0;
+  padding: 0;
+}

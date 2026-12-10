@@ -1,0 +1,497 @@
+/* Design system: a printed operations manual. Warm paper, ink text,
+   olive, tan, rust and deep blue as the working colours. Flat
+   surfaces held by thin ink rules; no shadows, no glass, no glow.
+   Rounded radius scale (12 to 16px) so corners read clearly.
+   Numbers are tabular. */
+:root {
+  --paper: #F2F0EB;
+  --paper-2: #EAE4D3;
+  --sheet: #FCFAF3;
+  --ink: #1C1A15;
+  --ink-soft: #45403A;
+  --muted: #6F6759;
+  --rule: #CFC6AE;
+  --rule-strong: #1C1A15;
+  --olive: #707A52;
+  --tan: #C9B99B;
+  --rust: #B06025;
+  --blue: #2456A6;
+  --danger: #B3372A;
+  --danger-paper: #F6E3DC;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-control: 14px;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: Georgia, "Times New Roman", "Liberation Serif", serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; }
+
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  background: var(--paper);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select { font: inherit; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* ---------- Shell ---------- */
+.shell {
+  display: grid;
+  grid-template-columns: 408px 1fr;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.sidebar {
+  overflow-y: auto;
+  min-width: 0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--paper);
+  border-right: 2px solid var(--ink);
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+.map-area { position: relative; min-width: 0; }
+.map { position: absolute; inset: 0; background: #E9E7E2; }
+
+/* ---------- Brand ---------- */
+.brand {
+  display: flex; gap: 12px; align-items: center; min-width: 0;
+  border-bottom: 3px double var(--ink);
+  padding-bottom: 14px;
+}
+.brand > div { min-width: 0; }
+.brand-logo { width: 46px; height: 46px; flex: 0 0 46px; }
+.brand h1 {
+  font-family: var(--font-display);
+  font-size: 21px; line-height: 1.15; margin: 0; font-weight: 700;
+}
+.brand p { margin: 3px 0 0; font-size: 13px; color: var(--muted); font-style: italic; }
+
+/* ---------- Panels and form ---------- */
+.panel {
+  background: var(--sheet);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+.panel h2 { margin: 0 0 6px; font-size: 16px; }
+
+.trip-form { display: flex; flex-direction: column; gap: 12px; }
+.trip-form .step-head {
+  margin: 8px 0 0; font-size: 12px; font-weight: 700;
+  letter-spacing: 0.14em; text-transform: uppercase; color: var(--rust);
+  border-bottom: 1px solid var(--rule); padding-bottom: 6px;
+}
+.trip-form .step-head:first-child { margin-top: 0; }
+.form-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.trip-form label {
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--ink-soft);
+  min-width: 0;
+}
+.trip-form input, .trip-form select {
+  width: 100%;
+  min-width: 0;
+  height: 41px;
+  padding: 10px 12px;
+  background: #FFFFFF;
+  border: 1px solid var(--ink-soft);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: 14px; font-weight: 500;
+  text-transform: none; letter-spacing: normal;
+  transition: border-color 0.15s ease;
+}
+.trip-form input:hover, .trip-form select:hover { border-color: var(--ink); }
+.trip-form input:focus, .trip-form select:focus {
+  border-color: var(--blue);
+  outline: 2px solid rgba(36, 86, 166, 0.25);
+  outline-offset: 0;
+}
+.form-row { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; align-items: end; }
+/* Both Step 2 labels are one line each and both controls share one
+   height, so the two boxes start and end on exactly the same line
+   at desktop and phone widths. */
+.form-row label { justify-content: flex-end; line-height: 1.3; white-space: nowrap; }
+
+.primary-btn {
+  padding: 13px 16px; border: 1px solid var(--ink); border-radius: var(--radius-control);
+  background: var(--rust); color: #FFF7EA;
+  font-size: 15px; font-weight: 700; cursor: pointer;
+  letter-spacing: 0.02em;
+  transition: background 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+}
+.primary-btn:hover:not(:disabled) { background: #9A5220; }
+.primary-btn:active:not(:disabled) { transform: scale(0.99); }
+.primary-btn:disabled { opacity: 0.55; cursor: wait; }
+
+.ghost-btn {
+  padding: 11px 14px; border-radius: var(--radius-control);
+  background: var(--sheet); color: var(--ink);
+  border: 1px solid var(--ink);
+  font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.ghost-btn:hover:not(:disabled) { background: var(--paper-2); }
+.ghost-btn:active:not(:disabled) { transform: scale(0.99); }
+.ghost-btn:disabled { opacity: 0.55; cursor: wait; }
+.ghost-btn.small { padding: 7px 12px; font-size: 13px; margin-top: 12px; }
+
+/* ---------- States ---------- */
+.error {
+  background: var(--danger-paper);
+  border: 1.5px solid var(--danger);
+  color: var(--ink);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 6px;
+  animation: rise 0.25s ease both;
+}
+.error strong { color: var(--danger); }
+.error button {
+  align-self: flex-start; margin-top: 4px;
+  padding: 6px 12px; border-radius: 12px; cursor: pointer;
+  background: var(--sheet); color: var(--ink); border: 1px solid var(--danger);
+  font-size: 13px; font-weight: 600;
+}
+
+.empty-state {
+  border: 1.5px dashed var(--muted); border-radius: var(--radius);
+  padding: 22px 18px; text-align: center; color: var(--muted);
+  background: var(--sheet);
+}
+.empty-state h2 { margin: 0 0 8px; font-size: 16px; color: var(--ink); font-family: var(--font-display); }
+.empty-state p { margin: 0; font-size: 14px; line-height: 1.55; }
+
+.loading-state {
+  background: var(--sheet); border: 1px solid var(--rule-strong);
+  border-radius: var(--radius); padding: 16px;
+  display: flex; flex-direction: column; gap: 14px;
+  animation: rise 0.25s ease both;
+}
+.load-steps { display: flex; flex-direction: column; gap: 9px; }
+.load-step {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 14px; color: var(--muted);
+  transition: color 0.3s ease;
+}
+.load-step .load-dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--rule); flex: 0 0 9px;
+  transition: background 0.3s ease;
+}
+.load-step.active { color: var(--ink); font-weight: 600; }
+.load-step.active .load-dot { background: var(--rust); animation: pulse-dot 0.9s ease-in-out infinite; }
+.load-step.done { color: var(--ink-soft); }
+.load-step.done .load-dot { background: var(--olive); }
+.load-bar { height: 5px; background: var(--paper-2); border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; }
+.load-bar span {
+  display: block; height: 100%; background: var(--rust);
+  transition: width 0.6s ease;
+}
+.skeleton-card {
+  height: 92px; border-radius: 12px;
+  background: var(--paper-2);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+.skeleton-card.short { height: 56px; }
+
+/* ---------- Results ---------- */
+.results { display: flex; flex-direction: column; gap: 16px; }
+
+.summary {
+  border: 2px solid var(--ink);
+  background: var(--sheet);
+  position: relative;
+  animation: rise 0.3s ease both;
+}
+.verdict-stamp {
+  display: inline-block;
+  font-size: 11px; font-weight: 700;
+  letter-spacing: 0.22em; text-transform: uppercase;
+  color: var(--rust);
+  border: 1.5px solid var(--rust); border-radius: 8px;
+  padding: 2px 8px;
+  transform: rotate(-2deg);
+  margin-bottom: 10px;
+}
+.summary h2 { font-family: var(--font-display); font-size: 23px; margin: 0 0 8px; }
+.summary-main { margin: 0; font-size: 16.5px; line-height: 1.55; }
+.summary-facts { margin: 10px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+.summary-facts strong { color: var(--ink); }
+
+.side-footer {
+  margin-top: auto; font-size: 12.5px; line-height: 1.6; color: var(--muted);
+  border-top: 3px double var(--ink); padding-top: 14px;
+}
+
+/* Printed warning notice: pale red paper, heavy rule, stripe stub. */
+.no-travel-banner {
+  background: var(--danger-paper);
+  border: 2px solid var(--danger);
+  border-left: 10px solid var(--danger);
+  color: var(--ink);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  font-size: 14px; line-height: 1.55;
+  animation: rise 0.3s ease both;
+}
+.no-travel-banner strong {
+  display: block; font-size: 15px; color: var(--danger); margin-bottom: 4px;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+
+.shift-bar {
+  display: flex; flex-direction: column; gap: 10px;
+  font-size: 14px; color: var(--muted);
+}
+.shift-btns { display: flex; gap: 10px; }
+.shift-btns button {
+  padding: 7px 16px; border-radius: var(--radius-control); cursor: pointer;
+  background: #FFFFFF; color: var(--ink);
+  border: 1px solid var(--ink); font-size: 13px; font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.15s ease;
+}
+.shift-btns button:hover:not(:disabled) { background: var(--paper-2); }
+.shift-btns button:disabled { opacity: 0.55; cursor: wait; }
+
+/* ---------- Route tickets ---------- */
+.cards { display: flex; flex-direction: column; gap: 14px; }
+.card {
+  background: var(--sheet); border: 1px solid var(--rule-strong);
+  border-left: 6px solid var(--tan);
+  border-radius: var(--radius); padding: 16px;
+  animation: rise 0.35s ease both;
+  transition: border-color 0.2s ease;
+}
+.card-rec { border-color: var(--ink); border-left: 6px solid var(--blue); }
+.card-sel { outline: 2px solid var(--ink); outline-offset: 2px; }
+.card h2 {
+  margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+/* The recommended badge reads as an ink stamp on the ticket. */
+.badge {
+  color: var(--rust);
+  border: 2px solid var(--rust); border-radius: 8px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+  padding: 3px 8px;
+  transform: rotate(-2deg);
+}
+.card .big {
+  font-size: 19px; font-weight: 700; margin: 0 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.strip-label { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.risk-strip { display: flex; gap: 2px; margin: 0 0 12px; border-top: 1px dashed var(--rule); padding-top: 10px; }
+.risk-strip span { flex: 1; height: 7px; min-width: 3px; border-radius: 3px; }
+.card table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.card td { padding: 5px 0; border-bottom: 1px solid var(--paper-2); color: var(--muted); }
+.card td:last-child { text-align: right; font-weight: 700; color: var(--ink); }
+.reason {
+  font-size: 13.5px; line-height: 1.55; color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--blue);
+  border-radius: 12px; padding: 10px 12px; margin: 12px 0 0;
+}
+
+/* ---------- Chart tables ---------- */
+.note { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 6px 0 0; }
+.table-scroll { overflow-x: auto; }
+.compare table, .risk-legend table {
+  width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.compare th, .risk-legend th {
+  padding: 7px 6px;
+  border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
+  text-align: right; color: var(--ink); font-size: 12.5px; line-height: 1.35;
+}
+.compare td, .risk-legend td {
+  padding: 6px 6px; border-bottom: 1px solid var(--rule);
+  text-align: right; color: var(--muted);
+  font-size: 12.5px; line-height: 1.35;
+}
+.compare th:first-child, .compare td:first-child,
+.risk-legend th:first-child, .risk-legend td:first-child { text-align: left; }
+.compare .row-label, .risk-legend .row-label { color: var(--ink); font-weight: 600; }
+.compare .rec-col { background: var(--paper-2); color: var(--ink); font-weight: 700; }
+.dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; vertical-align: -1px; }
+
+/* ---------- Map overlays ---------- */
+.map-legend {
+  position: absolute; top: 16px; right: 16px; z-index: 600;
+  display: flex; flex-wrap: wrap; gap: 6px 14px;
+  background: var(--sheet);
+  border: 1.5px solid var(--ink); border-radius: 12px;
+  padding: 8px 14px; font-size: 12.5px; font-weight: 600;
+}
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+
+.map-hint {
+  position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+  z-index: 600; white-space: nowrap;
+  background: var(--sheet);
+  border: 1.5px solid var(--ink); border-radius: 12px;
+  padding: 9px 18px; font-size: 13.5px; color: var(--ink-soft);
+  animation: rise 0.4s ease both;
+}
+
+/* The forecast panel: a printed chart plate docked over the map,
+   holding the segmented hour strip. */
+.scrubber {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: 20px; z-index: 600;
+  width: min(720px, calc(100% - 32px));
+  background: var(--sheet);
+  border: 2px solid var(--ink); border-radius: var(--radius-lg);
+  padding: 13px 16px 11px;
+  animation: rise 0.35s ease both;
+}
+.scrubber-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.heat-toggle {
+  display: flex; gap: 8px; align-items: center;
+  font-size: 12px; font-weight: 700; cursor: pointer;
+  letter-spacing: 0.1em; text-transform: uppercase;
+}
+.heat-toggle input { accent-color: var(--rust); width: 16px; height: 16px; cursor: pointer; }
+.scrubber-hour {
+  font-family: var(--font-display);
+  font-size: 19px; font-weight: 700; color: var(--ink);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.scrubber-row { display: flex; align-items: flex-start; gap: 14px; margin-top: 10px; }
+.play-btn {
+  flex: 0 0 auto; width: 74px; padding: 8px 0; margin-top: 1px;
+  border-radius: var(--radius-control); border: 1px solid var(--ink); cursor: pointer;
+  background: var(--ink); color: var(--paper);
+  font-size: 13px; font-weight: 700;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.play-btn:hover { background: var(--ink-soft); }
+.play-btn:active { transform: scale(0.98); }
+
+.hour-strip-wrap { flex: 1; min-width: 0; }
+.hour-strip { display: flex; gap: 2px; }
+.hour-block {
+  flex: 1; min-width: 0; height: 28px;
+  padding: 0; border: 1px solid rgba(28, 26, 21, 0.35); border-radius: 6px;
+  cursor: pointer; position: relative;
+  transition: transform 0.1s ease;
+}
+.hour-block:hover { transform: translateY(-2px); }
+.hour-block.active {
+  outline: 2.5px solid var(--ink); outline-offset: 1.5px;
+}
+.hour-block.active::before {
+  content: "";
+  position: absolute; left: 50%; top: -8px; transform: translateX(-50%);
+  border-left: 5px solid transparent; border-right: 5px solid transparent;
+  border-top: 6px solid var(--ink);
+}
+.hour-ticks {
+  display: flex; justify-content: space-between;
+  margin-top: 5px;
+  font-size: 10.5px; font-weight: 600; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.scrubber-note { margin: 9px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+/* ---------- Leaflet on the light atlas basemap ---------- */
+.leaflet-container { font: inherit; background: #E9E7E2; }
+/* Tiles render exactly as served. The basemap is Esri World Light
+   Gray (base plus reference labels), drawn for light maps, so no CSS
+   filter is applied to it. */
+.leaflet-control-zoom { border: 1.5px solid var(--ink) !important; border-radius: 12px !important; overflow: hidden; box-shadow: none !important; }
+.leaflet-control-zoom a {
+  background: var(--sheet) !important; color: var(--ink) !important;
+  border-color: var(--rule) !important;
+}
+.leaflet-control-attribution {
+  background: rgba(252, 250, 243, 0.85) !important; color: var(--muted) !important;
+  font-size: 10px !important;
+}
+.leaflet-control-attribution a { color: var(--muted) !important; }
+.leaflet-popup-content-wrapper {
+  background: var(--sheet); color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.leaflet-popup-tip { background: var(--sheet); border: 1.5px solid var(--ink); }
+.leaflet-popup-content { margin: 12px 14px; font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.leaflet-popup-close-button { color: var(--muted) !important; }
+.leaflet-tooltip {
+  background: var(--sheet); color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: 10px;
+  box-shadow: none; font-size: 12.5px; font-weight: 600;
+}
+.leaflet-tooltip-top:before { border-top-color: var(--ink); }
+
+.pop-head { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+.pop-grid { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin-top: 6px; color: var(--muted); }
+.pop-grid b { color: var(--ink); text-align: right; }
+
+/* Numbered checkpoint pins: flat discs in the risk colour, white
+   number, ink ring. */
+.pin-wrap { background: transparent; border: 0; }
+.pin {
+  width: 24px; height: 24px; border-radius: 50%;
+  border: 2px solid #FCFAF3;
+  outline: 1.5px solid rgba(28, 26, 21, 0.55);
+  color: #FFFFFF;
+  font-size: 11.5px; font-weight: 700; line-height: 1;
+  font-variant-numeric: tabular-nums;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+  text-shadow: 0 1px 1px rgba(28, 26, 21, 0.45);
+}
+.pin:hover { transform: scale(1.18); }
+
+@keyframes rise {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@keyframes pulse-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.4); opacity: 0.65; }
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 900px) {
+  .shell { grid-template-columns: 1fr; grid-template-rows: auto 54vh; height: auto; min-height: 100dvh; }
+  .sidebar { overflow: visible; order: 1; border-right: 0; padding: 16px; }
+  .map-area { order: 2; height: 54vh; min-height: 380px; position: relative; border-top: 2px solid var(--ink); }
+  .brand h1 { font-size: 18px; }
+  .map-legend { top: 10px; right: 10px; padding: 6px 12px; font-size: 11.5px; }
+  .scrubber { bottom: 12px; width: calc(100% - 20px); padding: 11px 12px 9px; }
+  .scrubber-note { display: none; }
+  .hour-block { height: 24px; }
+}
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

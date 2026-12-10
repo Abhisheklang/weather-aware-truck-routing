@@ -1,0 +1,567 @@
+import { useEffect, useState } from 'react'
+import MapView, { LEVEL_COLORS, LEVEL_NAMES, fmtEta } from './MapView'
+import './App.css'
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+
+const LOAD_STEPS = [
+  'Finding your places',
+  'Building three route options',
+  'Fetching weather at every checkpoint',
+  'Scoring risk and ranking the routes',
+]
+
+function toLocalInput(d) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function defaultDeparture() {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  d.setHours(8, 0, 0, 0)
+  return toLocalInput(d)
+}
+
+// Original logo mark, drawn in code: a winding route with a start and
+// end point, and a small sun for the weather side of the app. Flat ink
+// and rust on paper, like a stamp on the manual's cover. The same
+// artwork ships as the favicon (public/favicon.svg).
+function LogoMark() {
+  return (
+    <svg
+      className="brand-logo"
+      viewBox="0 0 48 48"
+      role="img"
+      aria-labelledby="logo-title logo-desc"
+      focusable="false"
+    >
+      <title id="logo-title">Weather Aware Truck Routing logo</title>
+      <desc id="logo-desc">
+        A winding route between two points under a small sun, drawn flat
+        in ink and rust on paper.
+      </desc>
+      <rect x="2" y="2" width="44" height="44" rx="7" fill="#F2F0EB" stroke="#1C1A15" strokeWidth="2.5" />
+      <g stroke="#B06025" strokeWidth="2.2" strokeLinecap="round">
+        <line x1="14" y1="5.5" x2="14" y2="8.5" />
+        <line x1="14" y1="19.5" x2="14" y2="22.5" />
+        <line x1="5.5" y1="14" x2="8.5" y2="14" />
+        <line x1="19.5" y1="14" x2="22.5" y2="14" />
+        <line x1="8" y1="8" x2="10.2" y2="10.2" />
+        <line x1="17.8" y1="17.8" x2="20" y2="20" />
+        <line x1="20" y1="8" x2="17.8" y2="10.2" />
+        <line x1="10.2" y1="17.8" x2="8" y2="20" />
+      </g>
+      <circle cx="14" cy="14" r="3.8" fill="#B06025" />
+      <path
+        d="M12 38 C 20 38, 22 30, 28 27 C 33 24.5, 35 21, 37 16"
+        fill="none"
+        stroke="#1C1A15"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+      />
+      <circle cx="12" cy="38" r="3.4" fill="#F2F0EB" stroke="#1C1A15" strokeWidth="2.2" />
+      <circle cx="37" cy="16" r="3.4" fill="#F2F0EB" stroke="#1C1A15" strokeWidth="2.2" />
+    </svg>
+  )
+}
+
+function ResultSummary({ result }) {
+  const rec = result.routes.find((r) => r.recommended) || result.routes[0]
+  // The facts line below already states miles and hours, so the
+  // reason keeps only the comparison against the next best route.
+  const reason = (result.recommendation_reason || '')
+    .replace(/^Recommended because it has/, 'It has')
+    .replace(/, with a trip time of .*$/, '.')
+  return (
+    <section className="panel summary" aria-label="Safest route summary">
+      <span className="verdict-stamp">Verdict</span>
+      <h2>Safest choice: Route {rec.rank}</h2>
+      <p className="summary-main">
+        Take Route {rec.rank}. {reason}
+      </p>
+      <p className="summary-facts">
+        {rec.distance_miles} miles, about {rec.duration_hours} hours of
+        driving. Worst weather anywhere on this route:{' '}
+        <strong>{LEVEL_NAMES[rec.worst_level]}</strong>.
+      </p>
+    </section>
+  )
+}
+
+function NoTravelBanner({ result }) {
+  const hits = []
+  result.routes.forEach((route) => {
+    const bad = route.checkpoints.filter((c) => c.risk_level === 4)
+    if (!bad.length) return
+    const worst = bad.reduce((a, b) => (b.wind_mph > a.wind_mph ? b : a))
+    hits.push({ route, worst, count: bad.length })
+  })
+  if (!hits.length) return null
+  return (
+    <div className="no-travel-banner" role="alert">
+      <strong>No Travel conditions found</strong>
+      {hits.map(({ route, worst, count }) => (
+        <div key={route.rank}>
+          Route {route.rank}: {count} checkpoint{count === 1 ? '' : 's'} rated
+          No Travel. Worst at {worst.miles_from_start} miles from the start,
+          wind {worst.wind_mph} mph, ETA {fmtEta(worst.eta)}. Do not run
+          this route at this departure time.
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ComparisonTable({ result }) {
+  const rows = [
+    ['Distance (miles)', (r) => r.distance_miles],
+    ['Duration (hours)', (r) => r.duration_hours],
+    ['No Travel miles', (r) => r.no_travel_miles],
+    ['Severe miles', (r) => r.severe_miles],
+    ['High miles', (r) => r.high_miles],
+    ['Average risk (0 to 4)', (r) => r.avg_risk],
+    ['Worst checkpoint', (r) => LEVEL_NAMES[r.worst_level]],
+  ]
+  return (
+    <section className="panel compare">
+      <h2>Routes side by side</h2>
+      <p className="note">
+        Ranking order: fewest No Travel miles, then fewest Severe miles,
+        then fewest High miles, then lowest average risk, then shortest
+        travel time.
+      </p>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              {result.routes.map((r) => (
+                <th key={r.rank} className={r.recommended ? 'rec-col' : ''}>
+                  Route {r.rank}
+                  {r.recommended ? ' (recommended)' : ''}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, get]) => (
+              <tr key={label}>
+                <td className="row-label">{label}</td>
+                {result.routes.map((r) => (
+                  <td key={r.rank} className={r.recommended ? 'rec-col' : ''}>
+                    {get(r)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function RiskLegend() {
+  const rows = [
+    ['Wind (mph)', 'under 25', '25 to 34', '35 to 44', '45 to 54', '55 and over'],
+    ['Rain (in/hr)', 'under 0.10', '0.10 to 0.25', '0.25 to 0.50', '0.50 to 1.00', 'over 1.00'],
+    ['Snow (in/hr)', 'under 0.5', '0.5 to 1.0', '1.0 to 2.0', '2.0 to 3.0', 'over 3.0'],
+  ]
+  return (
+    <section className="panel risk-legend">
+      <h2>How risk is scored</h2>
+      <p className="note">
+        A checkpoint takes the worst of its three scores. Load rules then
+        apply: wind 45 to 54 mph with a load over 30,000 lb is No Travel,
+        and wind 35 to 44 mph with a load over 40,000 lb is Severe.
+      </p>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th></th>
+              {LEVEL_NAMES.map((name, i) => (
+                <th key={name}>
+                  <span className="dot" style={{ background: LEVEL_COLORS[i] }} /> {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([label, ...cells]) => (
+              <tr key={label}>
+                <td className="row-label">{label}</td>
+                {cells.map((c, i) => (
+                  <td key={i}>{c}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function LoadingState({ step }) {
+  return (
+    <div className="loading-state" aria-live="polite">
+      <div className="load-steps">
+        {LOAD_STEPS.map((label, i) => (
+          <div key={label} className={`load-step ${i < step ? 'done' : ''} ${i === step ? 'active' : ''}`}>
+            <span className="load-dot" />
+            {label}
+          </div>
+        ))}
+      </div>
+      <div className="load-bar"><span style={{ width: `${((step + 1) / LOAD_STEPS.length) * 100}%` }} /></div>
+      <div className="skeleton-card" />
+      <div className="skeleton-card short" />
+    </div>
+  )
+}
+
+export default function App() {
+  const [origin, setOrigin] = useState('Denver, Colorado')
+  const [destination, setDestination] = useState('Kansas City, Missouri')
+  const [departure, setDeparture] = useState(defaultDeparture)
+  const [load, setLoad] = useState(35000)
+  const [spacing, setSpacing] = useState(25)
+  const [loading, setLoading] = useState(false)
+  const [loadStep, setLoadStep] = useState(0)
+  const [error, setError] = useState('')
+  const [result, setResult] = useState(null)
+  const [selected, setSelected] = useState(0)
+  const [heatHour, setHeatHour] = useState(0)
+  const [showHeat, setShowHeat] = useState(true)
+  const [playing, setPlaying] = useState(false)
+  const [lastSearch, setLastSearch] = useState(null)
+
+  useEffect(() => {
+    if (!loading) return
+    const id = setInterval(() => setLoadStep((s) => Math.min(s + 1, LOAD_STEPS.length - 1)), 1900)
+    return () => clearInterval(id)
+  }, [loading])
+
+  useEffect(() => {
+    if (!playing) return
+    const id = setInterval(() => {
+      setHeatHour((h) => {
+        if (h >= 48) {
+          setPlaying(false)
+          return 48
+        }
+        return h + 1
+      })
+    }, 420)
+    return () => clearInterval(id)
+  }, [playing])
+
+  async function runSearch(params) {
+    setLastSearch(params)
+    setLoadStep(0)
+    setLoading(true)
+    setError('')
+    setPlaying(false)
+    try {
+      const resp = await fetch(`${API_URL}/api/routes/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          origin: params.o,
+          destination: params.d,
+          departure: new Date(params.dep).toISOString(),
+          load_weight_lb: Number(params.lb),
+          spacing_miles: Number(params.sp),
+        }),
+      })
+      const data = await resp.json()
+      if (!resp.ok) throw new Error(data.error || 'Something went wrong.')
+      setResult(data)
+      setSelected(0)
+      setHeatHour(0)
+    } catch (err) {
+      setError(err.message || 'Could not reach the server.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  function onSubmit(e) {
+    e.preventDefault()
+    runSearch({ o: origin, d: destination, dep: departure, lb: load, sp: spacing })
+  }
+
+  function runSample() {
+    const dep = defaultDeparture()
+    setOrigin('Denver, Colorado')
+    setDestination('Kansas City, Missouri')
+    setDeparture(dep)
+    setLoad(40000)
+    setSpacing(25)
+    runSearch({ o: 'Denver, Colorado', d: 'Kansas City, Missouri', dep, lb: 40000, sp: 25 })
+  }
+
+  // Corridor risk for each forecast hour, taken from the heatmap grid
+  // of the recommended route: the worst point on the corridor at that
+  // hour. Drives the colour of each block in the hour strip.
+  const corridorLevels = result
+    ? Array.from({ length: 49 }, (_, h) =>
+        result.heatmap.points.reduce(
+          (worst, p) => Math.max(worst, p.levels[h] ?? 0),
+          0
+        )
+      )
+    : []
+
+  function shiftDeparture(hours) {
+    const d = new Date(departure)
+    d.setHours(d.getHours() + hours)
+    const dep = toLocalInput(d)
+    setDeparture(dep)
+    runSearch({ o: origin, d: destination, dep, lb: load, sp: spacing })
+  }
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <header className="brand">
+          <LogoMark />
+          <div>
+            <h1>Weather Aware Truck Routing</h1>
+            <p>Three routes, weather at every checkpoint, one clear call.</p>
+          </div>
+        </header>
+
+        <form className="trip-form panel" onSubmit={onSubmit}>
+          <h2 className="step-head">Step 1: Where and when</h2>
+          <label htmlFor="origin">
+            Starting place
+            <input id="origin" value={origin} onChange={(e) => setOrigin(e.target.value)} required />
+          </label>
+          <label htmlFor="destination">
+            Destination
+            <input id="destination" value={destination} onChange={(e) => setDestination(e.target.value)} required />
+          </label>
+          <label htmlFor="departure">
+            Leaving at
+            <input
+              id="departure"
+              type="datetime-local"
+              value={departure}
+              onChange={(e) => setDeparture(e.target.value)}
+              required
+            />
+          </label>
+
+          <h2 className="step-head">Step 2: Your load</h2>
+          <div className="form-row">
+            <label htmlFor="load">
+              Load weight (lb)
+              <input
+                id="load"
+                type="number"
+                min="0"
+                step="1000"
+                value={load}
+                onChange={(e) => setLoad(e.target.value)}
+                required
+              />
+            </label>
+            <label htmlFor="spacing">
+              Check every
+              <select id="spacing" value={spacing} onChange={(e) => setSpacing(e.target.value)}>
+                <option value={10}>10 miles</option>
+                <option value={25}>25 miles</option>
+                <option value={50}>50 miles</option>
+              </select>
+            </label>
+          </div>
+          <p className="form-note">
+            Heavier loads get stricter wind limits, so the same weather can
+            score worse with a full trailer.
+          </p>
+
+          <h2 className="step-head">Step 3: Get the answer</h2>
+          <button type="submit" className="primary-btn" disabled={loading}>
+            {loading ? 'Checking routes and weather...' : 'Find safest route'}
+          </button>
+          <button type="button" className="ghost-btn" onClick={runSample} disabled={loading}>
+            Try a sample route
+          </button>
+        </form>
+
+        {error && (
+          <div className="error" role="alert">
+            <strong>That search did not work.</strong>
+            <span>{error}</span>
+            {lastSearch && (
+              <button type="button" onClick={() => runSearch(lastSearch)} disabled={loading}>
+                Try again
+              </button>
+            )}
+          </div>
+        )}
+
+        {loading && <LoadingState step={loadStep} />}
+
+        {!result && !loading && !error && (
+          <div className="empty-state">
+            <h2>No trip checked yet</h2>
+            <p>
+              Fill in the three steps, or press Try a sample route, and you
+              get three routes side by side, the weather risk on each one,
+              and one clear answer on which to take.
+            </p>
+          </div>
+        )}
+
+        {result && !loading && (
+          <div className="results">
+            <ResultSummary result={result} />
+            <NoTravelBanner result={result} />
+
+            <div className="shift-bar panel">
+              <span>Leaving later can change the answer. Re-run departing:</span>
+              <div className="shift-btns">
+                <button type="button" onClick={() => shiftDeparture(2)} disabled={loading}>+2 hours</button>
+                <button type="button" onClick={() => shiftDeparture(6)} disabled={loading}>+6 hours</button>
+              </div>
+            </div>
+
+            <section className="cards">
+              {result.routes.map((route, i) => (
+                <article
+                  key={route.rank}
+                  className={`card ${route.recommended ? 'card-rec' : ''} ${selected === i ? 'card-sel' : ''}`}
+                  style={{ animationDelay: `${i * 90}ms` }}
+                >
+                  <h2>
+                    Route {route.rank}
+                    {route.recommended && <span className="badge">Recommended</span>}
+                  </h2>
+                  <p className="big">
+                    {route.distance_miles} miles, about {route.duration_hours} hours
+                  </p>
+                  <p className="strip-label">
+                    Weather at each checkpoint, start to finish. Worst:{' '}
+                    {LEVEL_NAMES[route.worst_level]}.
+                  </p>
+                  <div className="risk-strip" aria-hidden="true">
+                    {route.checkpoints.map((cp, j) => (
+                      <span key={j} style={{ background: LEVEL_COLORS[cp.risk_level] }} />
+                    ))}
+                  </div>
+                  <table>
+                    <tbody>
+                      <tr><td>No Travel miles</td><td>{route.no_travel_miles}</td></tr>
+                      <tr><td>Severe miles</td><td>{route.severe_miles}</td></tr>
+                      <tr><td>High miles</td><td>{route.high_miles}</td></tr>
+                      <tr><td>Moderate miles</td><td>{route.moderate_miles}</td></tr>
+                      <tr><td>Low miles</td><td>{route.low_miles}</td></tr>
+                      <tr><td>Average risk (0 to 4)</td><td>{route.avg_risk}</td></tr>
+                      <tr><td>Worst checkpoint</td><td>{LEVEL_NAMES[route.worst_level]}</td></tr>
+                      <tr><td>Weather checkpoints</td><td>{route.checkpoints.length}</td></tr>
+                    </tbody>
+                  </table>
+                  {route.recommended && <p className="reason">{result.recommendation_reason}</p>}
+                  <button type="button" className="ghost-btn small" onClick={() => setSelected(i)}>
+                    {selected === i ? 'Checkpoints shown on map' : 'Show checkpoints on map'}
+                  </button>
+                </article>
+              ))}
+            </section>
+
+            <ComparisonTable result={result} />
+            <RiskLegend />
+          </div>
+        )}
+
+        <footer className="side-footer">
+          Routes from OSRM, weather from Open-Meteo, map tiles from Esri
+          and OpenStreetMap contributors. Risk scores follow the wind,
+          rain, snow and load rules in the legend above.
+        </footer>
+      </aside>
+
+      <main className="map-area">
+        <MapView result={result} selectedRoute={selected} heatHour={heatHour} showHeat={showHeat} />
+        <div className="map-legend">
+          {LEVEL_NAMES.map((name, i) => (
+            <span key={name} className="legend-item">
+              <span className="dot" style={{ background: LEVEL_COLORS[i] }} />
+              {name}
+            </span>
+          ))}
+        </div>
+        {!result && !loading && (
+          <div className="map-hint">Run a search and the routes will draw in here.</div>
+        )}
+        {result && (
+          <div className="scrubber">
+            <div className="scrubber-top">
+              <label className="heat-toggle">
+                <input
+                  type="checkbox"
+                  checked={showHeat}
+                  onChange={(e) => setShowHeat(e.target.checked)}
+                />
+                Corridor heatmap, recommended route
+              </label>
+              <span className="scrubber-hour">
+                {heatHour === 0 ? 'Hour 0, at departure' : `Hour +${heatHour}`}
+              </span>
+            </div>
+            {showHeat && (
+              <div className="scrubber-row">
+                <button
+                  type="button"
+                  className="play-btn"
+                  onClick={() => {
+                    if (heatHour >= 48) setHeatHour(0)
+                    setPlaying((p) => !p)
+                  }}
+                  aria-label={playing ? 'Pause forecast animation' : 'Play forecast animation'}
+                >
+                  {playing ? 'Pause' : 'Play'}
+                </button>
+                <div className="hour-strip-wrap">
+                  <div
+                    className="hour-strip"
+                    role="group"
+                    aria-label="Forecast hours 0 to 48 after departure, one block per hour, coloured by corridor risk"
+                  >
+                    {corridorLevels.map((level, h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        data-hour={h}
+                        className={`hour-block ${h === heatHour ? 'active' : ''}`}
+                        style={{ background: LEVEL_COLORS[level] }}
+                        title={`Hour +${h}: corridor risk ${LEVEL_NAMES[level]}`}
+                        aria-label={`Hour +${h}, corridor risk ${LEVEL_NAMES[level]}`}
+                        aria-pressed={h === heatHour}
+                        onClick={() => { setPlaying(false); setHeatHour(h) }}
+                      />
+                    ))}
+                  </div>
+                  <div className="hour-ticks" aria-hidden="true">
+                    {[0, 6, 12, 18, 24, 30, 36, 42, 48].map((h) => (
+                      <span key={h}>+{h}h</span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+            <p className="scrubber-note">
+              The heatmap shows forecast risk along the corridor at one hour.
+              Checkpoint risk uses the weather at the hour the truck actually
+              arrives there.
+            </p>
+          </div>
+        )}
+      </main>
+    </div>
+  )
+}

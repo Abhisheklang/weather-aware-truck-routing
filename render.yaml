@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: spotter-assessment-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_SECURE_TRANSPORT
+        value: "true"
+      - key: ALLOWED_HOSTS
+        value: ".onrender.com"
+      # Set this to the deployed frontend origin (for example
+      # https://weather-aware-truck-routing.netlify.app) before first deploy.
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: NUM_PROXIES
+        value: "1"
+      - key: PYTHON_VERSION
+        value: 3.12.3
