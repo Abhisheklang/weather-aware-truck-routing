@@ -1,3 +1,4 @@
+import logging
 import math
 from datetime import datetime, timezone
 
@@ -6,6 +7,8 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import risk, services
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_SPACING = (10, 25, 50)
 MAX_PLACE_NAME_CHARS = 200
@@ -73,6 +76,7 @@ def routes(request):
     except ValueError as exc:
         return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     except Exception:
+        logger.exception("route lookup failed")
         return Response(
             {"error": "A routing or weather service did not respond. "
                       "Please try again in a moment."},
@@ -100,6 +104,7 @@ def routes(request):
         heatmap = services.build_heatmap(winner_raw, departure,
                                           forecast_days)
     except Exception:
+        logger.exception("route lookup failed")
         return Response(
             {"error": "A routing or weather service did not respond. "
                       "Please try again in a moment."},

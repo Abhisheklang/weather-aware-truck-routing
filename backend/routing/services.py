@@ -9,6 +9,7 @@ corridor grid in one more call. Results are cached in memory for the
 life of the process, keyed by rounded coordinates and hour.
 """
 
+import logging
 import math
 import time
 from datetime import timedelta
@@ -16,6 +17,8 @@ from datetime import timedelta
 import requests
 
 from . import risk
+
+logger = logging.getLogger(__name__)
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -52,8 +55,16 @@ def _get(url, params, timeout=30):
             if status is not None and status != 429 and status < 500:
                 raise
             last_exc = exc
+            logger.warning("upstream %s attempt %s failed: %s",
+                           url, attempt + 1, exc)
             if attempt < 3:
-                time.sleep(2 ** attempt)
+                delay = 2 ** attempt
+                resp = getattr(exc, "response", None)
+                if resp is not None:
+                    retry_after = resp.headers.get("Retry-After")
+                    if retry_after and retry_after.isdigit():
+                        delay = min(int(retry_after), 20)
+                time.sleep(delay)
     raise last_exc
 
 
@@ -84,9 +95,24 @@ def _fetch_forecast_series(points, forecast_days):
     """
     missing = [p for p in points
                if (round(p[0], 3), round(p[1], 3)) not in _forecast_cache]
-    if missing:
-        lats = ",".join(str(p[0]) for p in missing)
-        lons = ",".join(str(p[1]) for p in missing)
+    # Dedupe while keeping order, then fetch in small chunks. One giant
+    # multi-location call (the heatmap alone is about 87 points) makes
+    # a very long URL and counts heavily against Open-Meteo's free
+    # quota, which bites on shared-IP hosts. 20 locations per call
+    # with a short pause stays well inside both limits.
+    seen = set()
+    unique_missing = []
+    for p in missing:
+        key = (round(p[0], 3), round(p[1], 3))
+        if key not in seen:
+            seen.add(key)
+            unique_missing.append(p)
+    for start in range(0, len(unique_missing), 20):
+        chunk = unique_missing[start:start + 20]
+        if start:
+            time.sleep(0.2)
+        lats = ",".join(f"{p[0]:.4f}" for p in chunk)
+        lons = ",".join(f"{p[1]:.4f}" for p in chunk)
         data = _get(FORECAST_URL, {
             "latitude": lats,
             "longitude": lons,
@@ -98,7 +124,7 @@ def _fetch_forecast_series(points, forecast_days):
         })
         if isinstance(data, dict):
             data = [data]
-        for point, loc in zip(missing, data):
+        for point, loc in zip(chunk, data):
             hourly = loc.get("hourly", {})
             series = {}
             times = hourly.get("time", [])
