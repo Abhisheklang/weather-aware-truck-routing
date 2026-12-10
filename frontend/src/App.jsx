@@ -211,8 +211,9 @@ function LocationInput({ id, label, value, onChange }) {
                   role="option"
                   aria-selected={i === active}
                   className={`dd-option ${i === active ? 'active' : ''}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault()
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation()
                     pick(item)
                   }}
                   onMouseEnter={() => setActive(i)}
@@ -283,8 +284,8 @@ function CustomSelect({ id, label, value, options, onChange }) {
   }
 
   return (
-    <label>
-      {label}
+    <div className="field">
+      <span className="field-label">{label}</span>
       <div className="loc-field" ref={wrapRef}>
         <button
           type="button"
@@ -323,8 +324,9 @@ function CustomSelect({ id, label, value, options, onChange }) {
                 role="option"
                 aria-selected={option.value === value}
                 className={`dd-option dd-option-row ${i === active ? 'active' : ''}`}
-                onMouseDown={(e) => {
-                  e.preventDefault()
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
                   pick(option)
                 }}
                 onMouseEnter={() => setActive(i)}
@@ -338,7 +340,289 @@ function CustomSelect({ id, label, value, options, onChange }) {
           </ul>
         )}
       </div>
-    </label>
+    </div>
+  )
+}
+
+// Custom date and time picker replacing the native datetime-local
+// input, whose macOS popup clashes with the design. The value stays
+// the exact "YYYY-MM-DDTHH:MM" local string the native input
+// produced, so the search payload is unchanged. Calendar and time
+// lists share the dd-* dropdown styling with the rest of the form.
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+]
+const DAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+
+function parseLocal(value) {
+  const d = new Date(value)
+  return Number.isNaN(d.getTime()) ? new Date() : d
+}
+
+function formatDeparture(value) {
+  const d = parseLocal(value)
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]
+  const mon = MONTH_NAMES[d.getMonth()].slice(0, 3)
+  const h24 = d.getHours()
+  const ampm = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  const min = String(d.getMinutes()).padStart(2, '0')
+  return `${day}, ${mon} ${d.getDate()}, ${d.getFullYear()}, ${h12}:${min} ${ampm}`
+}
+
+function MiniSelect({ label, value, options, onChange }) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    function onDocMouseDown(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [open])
+  return (
+    <div className="dt-mini" ref={wrapRef}>
+      <span className="dt-mini-label">{label}</span>
+      <button
+        type="button"
+        className="dd-btn dt-mini-btn"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={`${label}: ${value}`}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+        }}
+      >
+        <span>{value}</span>
+        <svg className={`dd-chevron ${open ? 'open' : ''}`} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <ul className="dd-list dt-mini-list" role="listbox" aria-label={label}>
+          {options.map((option) => (
+            <li
+              key={option}
+              role="option"
+              aria-selected={option === value}
+              className={`dd-option dd-option-row ${option === value ? 'active' : ''}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation()
+                onChange(option)
+                setOpen(false)
+              }}
+            >
+              <span className="dd-place">{option}</span>
+              {option === value && <span className="dd-check" aria-hidden="true">&#10003;</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function DateTimeInput({ id, label, value, onChange }) {
+  const [open, setOpen] = useState(false)
+  const selected = parseLocal(value)
+  const [viewYear, setViewYear] = useState(selected.getFullYear())
+  const [viewMonth, setViewMonth] = useState(selected.getMonth())
+  const wrapRef = useRef(null)
+  const gridRef = useRef(null)
+  const [today] = useState(() => new Date())
+
+  useEffect(() => {
+    if (!open) return
+    function onDocMouseDown(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    return () => document.removeEventListener('mousedown', onDocMouseDown)
+  }, [open])
+
+  function toggle() {
+    if (!open) {
+      const d = parseLocal(value)
+      setViewYear(d.getFullYear())
+      setViewMonth(d.getMonth())
+    }
+    setOpen((o) => !o)
+  }
+
+  function emit(d) {
+    onChange(toLocalInput(d))
+  }
+
+  function pickDay(year, month, day) {
+    const d = parseLocal(value)
+    d.setFullYear(year, month, day)
+    emit(d)
+    setViewYear(year)
+    setViewMonth(month)
+  }
+
+  function moveMonth(dir) {
+    const d = new Date(viewYear, viewMonth + dir, 1)
+    setViewYear(d.getFullYear())
+    setViewMonth(d.getMonth())
+  }
+
+  const h24 = selected.getHours()
+  const ampm = h24 >= 12 ? 'PM' : 'AM'
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  const minute = selected.getMinutes()
+
+  function setHour(h) {
+    const d = parseLocal(value)
+    d.setHours(ampm === 'PM' ? (h % 12) + 12 : h % 12)
+    emit(d)
+  }
+  function setMinute(m) {
+    const d = parseLocal(value)
+    d.setMinutes(m)
+    emit(d)
+  }
+  function setAmpm(next) {
+    if (next === ampm) return
+    const d = parseLocal(value)
+    d.setHours(next === 'PM' ? h24 + 12 : h24 - 12)
+    emit(d)
+  }
+
+  const firstOfMonth = new Date(viewYear, viewMonth, 1)
+  const startOffset = firstOfMonth.getDay()
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
+  const daysInPrev = new Date(viewYear, viewMonth, 0).getDate()
+  const cells = []
+  for (let i = 0; i < 42; i++) {
+    const dayNum = i - startOffset + 1
+    let cellDate
+    let inMonth = true
+    if (dayNum < 1) {
+      cellDate = new Date(viewYear, viewMonth - 1, daysInPrev + dayNum)
+      inMonth = false
+    } else if (dayNum > daysInMonth) {
+      cellDate = new Date(viewYear, viewMonth + 1, dayNum - daysInMonth)
+      inMonth = false
+    } else {
+      cellDate = new Date(viewYear, viewMonth, dayNum)
+    }
+    cells.push({ date: cellDate, inMonth })
+  }
+
+  function onGridKeyDown(e) {
+    const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
+    if (!(e.key in moves)) return
+    e.preventDefault()
+    const buttons = gridRef.current?.querySelectorAll('.dt-day')
+    if (!buttons) return
+    const idx = Array.from(buttons).indexOf(document.activeElement)
+    const next = Math.min(41, Math.max(0, (idx < 0 ? 0 : idx) + moves[e.key]))
+    buttons[next]?.focus()
+  }
+
+  const minuteOptions = Array.from(
+    new Set([...Array.from({ length: 12 }, (_, i) => i * 5), minute])
+  ).sort((a, b) => a - b)
+
+  return (
+    <div className="field">
+      <span className="field-label">{label}</span>
+      <div className="loc-field" ref={wrapRef}>
+        <button
+          type="button"
+          id={id}
+          className="dd-btn"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={toggle}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOpen(false)
+          }}
+        >
+          <span>{formatDeparture(value)}</span>
+          <svg className="dt-cal-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <rect x="1.5" y="3" width="13" height="11.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+            <line x1="1.5" y1="6.5" x2="14.5" y2="6.5" stroke="currentColor" strokeWidth="1.6" />
+            <line x1="5" y1="1.5" x2="5" y2="4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            <line x1="11" y1="1.5" x2="11" y2="4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+          </svg>
+        </button>
+        {open && (
+          <div className="dd-list dt-pop" role="dialog" aria-label="Choose departure date and time">
+            <div className="dt-head">
+              <button type="button" className="dt-nav" aria-label="Previous month" onClick={() => moveMonth(-1)}>
+                <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                  <path d="M8 2 L4 6 L8 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              <span className="dt-month">{MONTH_NAMES[viewMonth]} {viewYear}</span>
+              <button type="button" className="dt-nav" aria-label="Next month" onClick={() => moveMonth(1)}>
+                <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                  <path d="M4 2 L8 6 L4 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            </div>
+            <div className="dt-weekdays" aria-hidden="true">
+              {DAY_NAMES.map((d) => (
+                <span key={d}>{d}</span>
+              ))}
+            </div>
+            <div className="dt-grid" ref={gridRef} onKeyDown={onGridKeyDown}>
+              {cells.map(({ date, inMonth }) => {
+                const isSelected =
+                  date.getFullYear() === selected.getFullYear() &&
+                  date.getMonth() === selected.getMonth() &&
+                  date.getDate() === selected.getDate()
+                const isToday =
+                  date.getFullYear() === today.getFullYear() &&
+                  date.getMonth() === today.getMonth() &&
+                  date.getDate() === today.getDate()
+                return (
+                  <button
+                    key={date.toISOString()}
+                    type="button"
+                    className={`dt-day ${inMonth ? '' : 'outside'} ${isSelected ? 'selected' : ''} ${isToday ? 'today' : ''}`}
+                    aria-label={formatDeparture(toLocalInput(date))}
+                    aria-pressed={isSelected}
+                    onClick={() => pickDay(date.getFullYear(), date.getMonth(), date.getDate())}
+                  >
+                    {date.getDate()}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="dt-time">
+              <MiniSelect
+                label="Hour"
+                value={String(h12)}
+                options={Array.from({ length: 12 }, (_, i) => String(i + 1))}
+                onChange={(v) => setHour(Number(v))}
+              />
+              <MiniSelect
+                label="Minute"
+                value={String(minute).padStart(2, '0')}
+                options={minuteOptions.map((m) => String(m).padStart(2, '0'))}
+                onChange={(v) => setMinute(Number(v))}
+              />
+              <MiniSelect
+                label="AM/PM"
+                value={ampm}
+                options={['AM', 'PM']}
+                onChange={setAmpm}
+              />
+            </div>
+            <button type="button" className="dt-done" onClick={() => setOpen(false)}>
+              Done
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -614,16 +898,7 @@ export default function App() {
           <h2 className="step-head">Step 1: Where and when</h2>
           <LocationInput id="origin" label="Starting place" value={origin} onChange={setOrigin} />
           <LocationInput id="destination" label="Destination" value={destination} onChange={setDestination} />
-          <label htmlFor="departure">
-            Leaving at
-            <input
-              id="departure"
-              type="datetime-local"
-              value={departure}
-              onChange={(e) => setDeparture(e.target.value)}
-              required
-            />
-          </label>
+          <DateTimeInput id="departure" label="Leaving at" value={departure} onChange={setDeparture} />
 
           <h2 className="step-head">Step 2: Your load</h2>
           <div className="form-row">
