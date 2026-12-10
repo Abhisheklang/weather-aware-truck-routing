@@ -8,7 +8,8 @@ written out in plain words.
 
 Stack: Django and Django REST Framework on the back end, React (Vite)
 and Leaflet on the front end. All data comes from free APIs that need
-no key: OSRM for routing, Open-Meteo for geocoding and weather.
+no key: OSRM for routing, Open-Meteo for geocoding and weather, with
+MET Norway as a weather fallback (see API choices).
 
 ## Run it locally
 
@@ -53,9 +54,10 @@ spacing of 10, 25 or 50 miles.
 3. Each route is sampled at the chosen spacing. A checkpoint's ETA is
    the departure time plus its share of the total trip duration, where
    the share is the fraction of total distance covered at that point.
-4. Weather for all checkpoints of a route is fetched in one batched
-   Open-Meteo call, and the forecast values at each checkpoint's ETA
-   hour are classified.
+4. Weather for all checkpoints of a route is fetched from Open-Meteo
+   in batched calls, and the forecast values at each checkpoint's ETA
+   hour are classified. If Open-Meteo refuses the request, the same
+   points are fetched from MET Norway instead.
 5. Routes are scored and ranked, and the winner is marked recommended
    with a plain English reason.
 6. A corridor grid for the recommended route (stations about every 25
@@ -146,7 +148,20 @@ order.
   routing API and point one constant at it.
 - Open-Meteo: free, no key, hourly wind, rain and snowfall, and it
   accepts many locations in a single request, which keeps weather
-  fetching to one call per route plus one for the heatmap grid.
+  fetching to a few batched calls per search. Its free quota is
+  counted per IP address and weighted by locations, so on a
+  shared-IP host other tenants can exhaust it and every forecast
+  call comes back HTTP 429. That is what happened on the deployed
+  backend, so weather has a fallback.
+- MET Norway locationforecast: free, no key, used only when
+  Open-Meteo fails. One call per point, fetched with a small thread
+  pool and cached in memory like the primary path. It reports wind
+  in m/s (converted to mph) and precipitation in mm without
+  separating rain from snow, so precipitation at or below 0 C is
+  treated as snow and above 0 C as rain. Snow depth uses the rough
+  10 to 1 ratio, 1 mm of water to about 1 cm of snow. These are
+  approximations the primary provider does not need, which is why
+  it stays a fallback.
 - Map tiles: Esri World Dark Gray, base layer plus the reference
   layer that carries road and place labels. It is a dark basemap
   drawn for dark maps, so labels stay sharp and tiles render exactly

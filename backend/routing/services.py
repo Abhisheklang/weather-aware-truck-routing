@@ -3,16 +3,19 @@
 Routing: OSRM public demo server (light use, about 1 request per second,
 no SLA). Geocoding and weather: Open-Meteo, no key.
 
-Weather batching: Open-Meteo accepts many locations in one request, so
-all checkpoints of one route are fetched in a single call, and the
-corridor grid in one more call. Results are cached in memory for the
-life of the process, keyed by rounded coordinates and hour.
+Weather fallback: Open-Meteo's free quota is weighted by locations and
+variables and is counted per IP address, so on a shared-IP host (for
+example Render free) other tenants can exhaust it and every forecast
+call returns HTTP 429. When that happens, weather falls back to MET
+Norway's locationforecast, which also needs no key. Results are cached
+in memory for the life of the process, keyed by rounded coordinates.
 """
 
 import logging
 import math
 import time
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 import requests
 
@@ -22,7 +25,14 @@ logger = logging.getLogger(__name__)
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+MET_FORECAST_URL = (
+    "https://api.met.no/weatherapi/locationforecast/2.0/compact")
 OSRM_URL = "https://router.project-osrm.org/route/v1/driving"
+
+# MET Norway requires a descriptive User-Agent identifying the app.
+MET_USER_AGENT = ("weather-aware-truck-routing/1.0 "
+                  "(github.com/Abhisheklang/weather-aware-truck-routing)")
+MS_TO_MPH = 2.23694
 
 MILES_PER_METER = 0.000621371
 EARTH_R_M = 6371000.0
@@ -86,27 +96,16 @@ def geocode(name):
     return out
 
 
-def _fetch_forecast_series(points, forecast_days):
-    """Fetch hourly series for many points in one Open-Meteo call.
+def _cache_key(point):
+    return (round(point[0], 3), round(point[1], 3))
 
-    Returns a list (same order as points) of dicts mapping unix hour to
-    (wind_mph, rain_in, snow_in), already converted to the units the
-    risk table uses.
+
+def _fetch_openmeteo(unique_missing, forecast_days):
+    """Fetch series for points from Open-Meteo into the cache.
+
+    Raises requests.RequestException if a chunk fails after retries;
+    points fetched before the failure stay cached.
     """
-    missing = [p for p in points
-               if (round(p[0], 3), round(p[1], 3)) not in _forecast_cache]
-    # Dedupe while keeping order, then fetch in small chunks. One giant
-    # multi-location call (the heatmap alone is about 87 points) makes
-    # a very long URL and counts heavily against Open-Meteo's free
-    # quota, which bites on shared-IP hosts. 20 locations per call
-    # with a short pause stays well inside both limits.
-    seen = set()
-    unique_missing = []
-    for p in missing:
-        key = (round(p[0], 3), round(p[1], 3))
-        if key not in seen:
-            seen.add(key)
-            unique_missing.append(p)
     for start in range(0, len(unique_missing), 20):
         chunk = unique_missing[start:start + 20]
         if start:
@@ -137,8 +136,131 @@ def _fetch_forecast_series(points, forecast_days):
                     risk.rain_mm_to_in(rains[i] or 0.0),
                     risk.snow_cm_to_in(snows[i] or 0.0),
                 )
-            _forecast_cache[(round(point[0], 3), round(point[1], 3))] = series
-    return [_forecast_cache[(round(p[0], 3), round(p[1], 3))] for p in points]
+            _forecast_cache[_cache_key(point)] = series
+
+
+def _met_series(point):
+    """Hourly series for one point from MET Norway locationforecast.
+
+    Compact returns wind_speed in m/s, air_temperature in C and
+    precipitation_amount in mm for the next hour (next six hours in
+    the later part of the forecast, spread evenly here). It does not
+    separate rain from snow, so precipitation at or below 0 C is
+    treated as snow and above 0 C as rain. Snow depth uses the usual
+    rough 10 to 1 ratio: 1 mm of water is about 1 cm of snow, which
+    is what risk.snow_cm_to_in expects.
+    """
+    last_exc = None
+    for attempt in range(3):
+        try:
+            resp = requests.get(
+                MET_FORECAST_URL,
+                params={"lat": f"{point[0]:.4f}",
+                        "lon": f"{point[1]:.4f}"},
+                headers={"User-Agent": MET_USER_AGENT},
+                timeout=30,
+            )
+            resp.raise_for_status()
+            break
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(1 + attempt)
+    else:
+        raise last_exc
+    series = {}
+    for entry in resp.json()["properties"]["timeseries"]:
+        when = datetime.strptime(entry["time"], "%Y-%m-%dT%H:%M:%SZ")
+        when = when.replace(tzinfo=timezone.utc)
+        data = entry["data"]
+        instant = data.get("instant", {}).get("details", {})
+        wind_mph = (instant.get("wind_speed") or 0.0) * MS_TO_MPH
+        temp_c = instant.get("air_temperature")
+        precip_mm = None
+        hours = 1
+        if "next_1_hours" in data:
+            precip_mm = data["next_1_hours"].get(
+                "details", {}).get("precipitation_amount")
+        elif "next_6_hours" in data:
+            total = data["next_6_hours"].get(
+                "details", {}).get("precipitation_amount")
+            if total is not None:
+                precip_mm = total / 6.0
+                hours = 6
+        if precip_mm is None:
+            continue
+        if temp_c is not None and temp_c <= 0:
+            value = (wind_mph, 0.0, risk.snow_cm_to_in(precip_mm))
+        else:
+            value = (wind_mph, risk.rain_mm_to_in(precip_mm), 0.0)
+        for h in range(hours):
+            series[int((when + timedelta(hours=h)).timestamp())] = value
+    return series
+
+
+def _fetch_met(unique_missing):
+    """Fetch series for points from MET Norway into the cache.
+
+    One call per point, so points are fetched with a small thread
+    pool. Ten concurrent calls stays well inside MET Norway's
+    published fair-use limits, and points already cached from earlier
+    routes or the heatmap grid are not refetched. A point that still
+    fails after retries borrows the series of the nearest point that
+    succeeded, so one dropped call cannot fail the whole search.
+    """
+    def fetch(point):
+        try:
+            return point, _met_series(point)
+        except requests.RequestException as exc:
+            logger.warning("met.no failed for %s: %s", point, exc)
+            return point, None
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(fetch, unique_missing))
+    done = [(point, series) for point, series in results if series]
+    if not done:
+        raise requests.ConnectionError(
+            "MET Norway fallback failed for every point")
+    for point, series in results:
+        if series is None:
+            nearest = min(done, key=lambda d: _haversine_m(point, d[0]))
+            series = nearest[1]
+            logger.warning("met.no point %s using nearest point %s",
+                           point, nearest[0])
+        _forecast_cache[_cache_key(point)] = series
+
+
+def _fetch_forecast_series(points, forecast_days):
+    """Fetch hourly series for many points, Open-Meteo first.
+
+    Returns a list (same order as points) of dicts mapping unix hour to
+    (wind_mph, rain_in, snow_in), already converted to the units the
+    risk table uses. If Open-Meteo fails after retries (HTTP 429 on a
+    shared-IP host is the known case), the points still missing are
+    fetched from MET Norway instead.
+    """
+    seen = set()
+    unique_missing = []
+    for p in points:
+        key = _cache_key(p)
+        if key not in _forecast_cache and key not in seen:
+            seen.add(key)
+            unique_missing.append(p)
+    if unique_missing:
+        try:
+            _fetch_openmeteo(unique_missing, forecast_days)
+            logger.info("weather provider: open-meteo (%s points)",
+                        len(unique_missing))
+        except requests.RequestException as exc:
+            remaining = [p for p in unique_missing
+                         if _cache_key(p) not in _forecast_cache]
+            logger.warning(
+                "open-meteo failed (%s); falling back to met.no "
+                "for %s points", exc, len(remaining))
+            _fetch_met(remaining)
+            logger.info("weather provider: met.no (%s points)",
+                        len(remaining))
+    return [_forecast_cache[_cache_key(p)] for p in points]
 
 
 def weather_at(series, when):
