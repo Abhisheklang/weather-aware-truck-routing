@@ -11,6 +11,15 @@ and Leaflet on the front end. All data comes from free APIs that need
 no key: OSRM for routing, Open-Meteo for geocoding and weather, with
 MET Norway as a weather fallback (see API choices).
 
+Live app: https://truck-routing-weather.netlify.app
+
+The back end runs on a free tier that sleeps when idle, so the first
+search after a quiet spell can take a little while to wake it. Later
+searches are much faster.
+
+![Denver to Kansas City result: three routes on the map, Route 1
+recommended, corridor heatmap below](captures/02-sample-result-map.png)
+
 ## Run it locally
 
 You need Python 3.12 and Node 20 or newer.
@@ -184,15 +193,15 @@ order.
 - The corridor heatmap grid is coarse by design (about every 50
   miles, three points across). It shows the shape of the weather
   along the trip, not street-level detail.
-- Deploy preparation is included (`render.yaml` and a Procfile for
-  the API; the front end deploys to Netlify) but nothing is deployed
-  yet. On Render's free tier the API sleeps when idle, so the first
-  request after a quiet spell is slow. Keep it warm before judging
-  response times. Production settings come from environment
-  variables set in `render.yaml` (debug off, a generated secret key,
-  restricted hosts and CORS origins); before the first deploy, set
-  `CORS_ALLOWED_ORIGINS` there to the deployed front end origin.
-- Response time for a full search is a few seconds (about 8 seconds
-  in local testing for a 600 mile trip), most of it spent in the
-  routing and weather calls. The slider and the map never wait on the
-  network after the first response.
+- The hosted version runs the front end on Netlify and the API on
+  Render's free tier. The API sleeps when idle, so the first request
+  after a quiet spell is slow while it wakes; keep it warm before
+  judging response times. Production settings come from environment
+  variables (debug off, a generated secret key, restricted hosts and
+  CORS origins limited to the deployed front end).
+- Response time for a full search is a few seconds once the API is
+  awake, most of it spent in the routing and weather calls. A cold
+  first search on the hosted version takes longer, because the
+  free-tier API has to wake and the weather fallback may need to
+  step in. The slider and the map never wait on the network after
+  the first response.
