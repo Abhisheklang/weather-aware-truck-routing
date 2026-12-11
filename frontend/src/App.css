@@ -181,6 +181,11 @@ button, input, select { font: inherit; }
   display: flex; flex-direction: column; gap: 14px;
   animation: rise 0.25s ease both;
 }
+.wake-note {
+  margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink-soft);
+  background: var(--paper-2); border: 1px solid var(--rule);
+  border-radius: 12px; padding: 10px 12px;
+}
 .load-steps { display: flex; flex-direction: column; gap: 9px; }
 .load-step {
   display: flex; align-items: center; gap: 10px;

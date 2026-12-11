@@ -764,9 +764,15 @@ function RiskLegend() {
   )
 }
 
-function LoadingState({ step }) {
+function LoadingState({ step, waking }) {
   return (
     <div className="loading-state" aria-live="polite">
+      {waking && (
+        <p className="wake-note">
+          Waking the server. The free tier can take up to a minute on the
+          first search, then it answers in a few seconds.
+        </p>
+      )}
       <div className="load-steps">
         {LOAD_STEPS.map((label, i) => (
           <div key={label} className={`load-step ${i < step ? 'done' : ''} ${i === step ? 'active' : ''}`}>
@@ -790,6 +796,7 @@ export default function App() {
   const [spacing, setSpacing] = useState(25)
   const [loading, setLoading] = useState(false)
   const [loadStep, setLoadStep] = useState(0)
+  const [waking, setWaking] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
   const [selected, setSelected] = useState(0)
@@ -798,10 +805,25 @@ export default function App() {
   const [playing, setPlaying] = useState(false)
   const [lastSearch, setLastSearch] = useState(null)
 
+  // The hosted API runs on a free tier that sleeps when idle. Ping it
+  // as soon as the page loads so it is already waking while the driver
+  // fills the form. The routes endpoint only accepts POST, so this GET
+  // gets a 405; the result is ignored either way.
+  useEffect(() => {
+    fetch(`${API_URL}/api/routes/`).catch(() => {})
+  }, [])
+
   useEffect(() => {
     if (!loading) return
     const id = setInterval(() => setLoadStep((s) => Math.min(s + 1, LOAD_STEPS.length - 1)), 1900)
-    return () => clearInterval(id)
+    // A search still running after a few seconds is almost certainly
+    // waiting on the free server to wake. Say so instead of leaving
+    // the driver staring at steps that are not moving.
+    const wakeId = setTimeout(() => setWaking(true), 6000)
+    return () => {
+      clearInterval(id)
+      clearTimeout(wakeId)
+    }
   }, [loading])
 
   useEffect(() => {
@@ -821,30 +843,59 @@ export default function App() {
   async function runSearch(params) {
     setLastSearch(params)
     setLoadStep(0)
+    setWaking(false)
     setLoading(true)
     setError('')
     setPlaying(false)
+    const body = JSON.stringify({
+      origin: params.o,
+      destination: params.d,
+      departure: new Date(params.dep).toISOString(),
+      load_weight_lb: Number(params.lb),
+      spacing_miles: Number(params.sp),
+    })
+    // A cold free-tier server can drop the first connection while it
+    // wakes, which surfaces here as a network failure rather than an
+    // HTTP error. Retry those a few times with a short pause; the
+    // first attempt is what wakes the server. A real HTTP error with
+    // a JSON message is final and shown as it is.
+    const pauses = [3000, 5000, 8000]
     try {
-      const resp = await fetch(`${API_URL}/api/routes/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          origin: params.o,
-          destination: params.d,
-          departure: new Date(params.dep).toISOString(),
-          load_weight_lb: Number(params.lb),
-          spacing_miles: Number(params.sp),
-        }),
-      })
-      const data = await resp.json()
-      if (!resp.ok) throw new Error(data.error || 'Something went wrong.')
-      setResult(data)
-      setSelected(0)
-      setHeatHour(0)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const resp = await fetch(`${API_URL}/api/routes/`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+          })
+          const data = await resp.json().catch(() => null)
+          if (!resp.ok) {
+            const err = new Error(
+              (data && data.error) || 'Something went wrong.'
+            )
+            err.final = Boolean(data && data.error)
+            throw err
+          }
+          setResult(data)
+          setSelected(0)
+          setHeatHour(0)
+          return
+        } catch (err) {
+          if (err.final || attempt >= pauses.length) throw err
+          setWaking(true)
+          await new Promise((resolve) => setTimeout(resolve, pauses[attempt]))
+        }
+      }
     } catch (err) {
-      setError(err.message || 'Could not reach the server.')
+      setError(
+        err.final
+          ? err.message
+          : 'Could not reach the server after a few tries. It may ' +
+              'still be waking up. Please try again in a moment.'
+      )
     } finally {
       setLoading(false)
+      setWaking(false)
     }
   }
 
@@ -952,7 +1003,7 @@ export default function App() {
           </div>
         )}
 
-        {loading && <LoadingState step={loadStep} />}
+        {loading && <LoadingState step={loadStep} waking={waking} />}
 
         {!result && !loading && !error && (
           <div className="empty-state">
